@@ -10054,6 +10054,48 @@ public:
 		return addr;
 	}
 
+	// Deliver an already pending interrupt on any indirect branch (matches the interpreter, see spu_interpreter::set_interrupt_status)
+	static u32 exec_check_pending_interrupts(spu_thread* _spu, u32 addr)
+	{
+		if (_spu->interrupts_enabled && _spu->ch_events.load().count)
+		{
+			_spu->interrupts_enabled = false;
+			_spu->srr0 = addr;
+
+			// Test for BR/BRA instructions (they are equivalent at zero pc)
+			const u32 br = _spu->_ref<const u32>(0);
+
+			if ((br & 0xfd80007f) == 0x30000000)
+			{
+				return (br >> 5) & 0x3fffc;
+			}
+
+			return 0;
+		}
+
+		return addr;
+	}
+
+	value_t<u32> check_pending_interrupts(value_t<u32> addr)
+	{
+		const auto cblock = m_ir->GetInsertBlock();
+		const auto i_test = llvm::BasicBlock::Create(m_context, "", m_function);
+		const auto i_done = llvm::BasicBlock::Create(m_context, "", m_function);
+		const auto ie = m_ir->CreateLoad(get_type<u8>(), spu_ptr(&spu_thread::interrupts_enabled));
+		m_ir->CreateCondBr(m_ir->CreateICmpNE(ie, m_ir->getInt8(0)), i_test, i_done, m_md_unlikely);
+		m_ir->SetInsertPoint(i_test);
+		const auto i_addr = call("spu_check_pending_interrupts", &exec_check_pending_interrupts, m_thread, addr.value);
+		const auto i_block = m_ir->GetInsertBlock();
+		m_ir->CreateBr(i_done);
+		m_ir->SetInsertPoint(i_done);
+		const auto phi = m_ir->CreatePHI(get_type<u32>(), 2);
+		phi->addIncoming(addr.value, cblock);
+		phi->addIncoming(i_addr, i_block);
+		value_t<u32> result;
+		result.value = phi;
+		return result;
+	}
+
 	llvm::BasicBlock* add_block_indirect(spu_opcode_t op, value_t<u32> addr, bool ret = true)
 	{
 		if (m_interp_magn)
@@ -10124,6 +10166,11 @@ public:
 		if (op.e)
 		{
 			addr.value = call("spu_check_interrupts", &exec_check_interrupts, m_thread, addr.value);
+		}
+		else if (!op.d)
+		{
+			// Interrupts may already be enabled with an event pending (e.g. MFC list stall-and-notify)
+			addr = check_pending_interrupts(addr);
 		}
 
 		if (op.d)
