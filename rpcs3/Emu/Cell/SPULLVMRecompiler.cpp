@@ -10456,24 +10456,6 @@ public:
 
 		if (!op.d && !op.e && tfound != m_targets.end() && tfound->second.size() > 1)
 		{
-			if (!(m_finfo && m_finfo->fn))
-			{
-				// Deliver an already pending interrupt before taking the jump table (matches the interpreter)
-				const auto i_test = llvm::BasicBlock::Create(m_context, "", m_function);
-				const auto i_exit = llvm::BasicBlock::Create(m_context, "", m_function);
-				const auto i_skip = llvm::BasicBlock::Create(m_context, "", m_function);
-				const auto ie = m_ir->CreateLoad(get_type<u8>(), spu_ptr(&spu_thread::interrupts_enabled));
-				m_ir->CreateCondBr(m_ir->CreateICmpNE(ie, m_ir->getInt8(0)), i_test, i_skip, m_md_unlikely);
-				m_ir->SetInsertPoint(i_test);
-				const auto i_addr = call("spu_check_pending_interrupts", &exec_check_pending_interrupts, m_thread, addr.value);
-				const auto ie2 = m_ir->CreateLoad(get_type<u8>(), spu_ptr(&spu_thread::interrupts_enabled));
-				m_ir->CreateCondBr(m_ir->CreateICmpEQ(ie2, m_ir->getInt8(0)), i_exit, i_skip, m_md_unlikely);
-				m_ir->SetInsertPoint(i_exit);
-				m_ir->CreateStore(i_addr, spu_ptr(&spu_thread::pc));
-				tail_chunk(m_dispatch);
-				m_ir->SetInsertPoint(i_skip);
-			}
-
 			// Shift aligned address for switch
 			const auto addrfx = m_ir->CreateSub(addr.value, m_base_pc);
 			const auto sw_arg = m_ir->CreateLShr(addrfx, 2, "", true);
